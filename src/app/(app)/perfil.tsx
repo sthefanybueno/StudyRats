@@ -3,7 +3,7 @@ import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Image, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Image, Linking, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -35,6 +35,7 @@ export default function PerfilScreen() {
 
   const { modoEscuro, setModoEscuro } = useAppTheme();
   const [lembreteStreak, setLembreteStreak] = useState(true);
+  const [avisoNotificacao, setAvisoNotificacao] = useState<{ mensagem: string; bloqueada: boolean } | null>(null);
   const [modoOfflinePrioritario, setModoOfflinePrioritario] = useState(true);
 
   // Carrega preferências locais persistidas do aparelho
@@ -43,28 +44,56 @@ export default function PerfilScreen() {
       AsyncStorage.getItem(PREF_LEMBRETE_KEY),
       AsyncStorage.getItem(PREF_OFFLINE_KEY),
     ])
-      .then(([lembrete, offline]) => {
+      .then(async ([lembrete, offline]) => {
         const lembreteAtivo = lembrete !== 'false';
         setLembreteStreak(lembreteAtivo);
         if (offline === 'false') setModoOfflinePrioritario(false);
 
         if (lembreteAtivo) {
-          void DIContainer.agendarLembreteStreak(usuario?.streakAtual ?? 0);
+          const res = await DIContainer.gerenciarNotificacoes.sincronizarLembreteStreak(usuario?.streakAtual ?? 0);
+          if (!res.agendado) {
+            setLembreteStreak(false);
+            setAvisoNotificacao({
+              mensagem: res.canAskAgain
+                ? 'Permita notificações para receber o lembrete diário de sequência.'
+                : 'Notificações bloqueadas nas configurações do aparelho.',
+              bloqueada: !res.canAskAgain,
+            });
+          } else {
+            setAvisoNotificacao(null);
+          }
         } else {
-          void DIContainer.cancelarLembreteStreak();
+          await DIContainer.gerenciarNotificacoes.cancelarLembreteStreak();
+          setAvisoNotificacao(null);
         }
       })
       .catch(() => {});
   }, [usuario?.streakAtual]);
 
-  const alternarLembreteStreak = () => {
+  const alternarLembreteStreak = async () => {
     const novo = !lembreteStreak;
-    setLembreteStreak(novo);
-    AsyncStorage.setItem(PREF_LEMBRETE_KEY, String(novo)).catch(() => {});
-    if (novo) {
-      void DIContainer.agendarLembreteStreak(usuario?.streakAtual ?? 0);
+    if (!novo) {
+      setLembreteStreak(false);
+      setAvisoNotificacao(null);
+      await AsyncStorage.setItem(PREF_LEMBRETE_KEY, 'false').catch(() => {});
+      await DIContainer.gerenciarNotificacoes.cancelarLembreteStreak().catch(() => {});
+      return;
+    }
+
+    const res = await DIContainer.gerenciarNotificacoes.sincronizarLembreteStreak(usuario?.streakAtual ?? 0);
+    if (res.agendado) {
+      setLembreteStreak(true);
+      setAvisoNotificacao(null);
+      await AsyncStorage.setItem(PREF_LEMBRETE_KEY, 'true').catch(() => {});
     } else {
-      void DIContainer.cancelarLembreteStreak();
+      setLembreteStreak(false);
+      await AsyncStorage.setItem(PREF_LEMBRETE_KEY, 'false').catch(() => {});
+      setAvisoNotificacao({
+        mensagem: res.canAskAgain
+          ? 'Permissão de notificação negada. Ative para receber o lembrete diário.'
+          : 'Notificações bloqueadas pelo sistema. Abra as Configurações para ativar.',
+        bloqueada: !res.canAskAgain,
+      });
     }
   };
 
@@ -367,11 +396,25 @@ export default function PerfilScreen() {
               </AppText>
             </View>
             <Pressable
-              onPress={alternarLembreteStreak}
+              onPress={() => void alternarLembreteStreak()}
               style={[styles.toggleSwitch, lembreteStreak && styles.toggleSwitchActive]}>
               <View style={[styles.toggleKnob, lembreteStreak && styles.toggleKnobActive]} />
             </Pressable>
           </View>
+          {avisoNotificacao && (
+            <View style={styles.avisoNotificacaoBox}>
+              <AppText variant="caption" color={Colors.textSecondary} style={styles.flex}>
+                {avisoNotificacao.mensagem}
+              </AppText>
+              {avisoNotificacao.bloqueada && (
+                <Pressable onPress={() => void Linking.openSettings()} style={styles.avisoNotificacaoBtn}>
+                  <AppText variant="caption" color={Colors.primary} style={styles.boldText}>
+                    Abrir Configurações
+                  </AppText>
+                </Pressable>
+              )}
+            </View>
+          )}
 
           <View style={styles.divider} />
 
@@ -768,6 +811,23 @@ const useStyles = (Colors: any) => StyleSheet.create({
     gap: Spacing.two,
     width: '100%',
     marginTop: Spacing.one,
+  },
+  avisoNotificacaoBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+    marginHorizontal: Spacing.three,
+    marginBottom: Spacing.two,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.surfaceInput,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  avisoNotificacaoBtn: {
+    paddingHorizontal: Spacing.two,
+    paddingVertical: Spacing.one,
   },
   flex: { flex: 1 },
   rowBetween: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

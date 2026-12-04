@@ -37,6 +37,7 @@ import { DiagnosticarLocalizacaoUseCase } from '../use-cases/DiagnosticarLocaliz
 import { ConsultarRankingUseCase } from '../use-cases/ConsultarRankingUseCase';
 import { SincronizarFilaUseCase } from '../use-cases/SincronizarFilaUseCase';
 import { LimparHistoricoLocalizacaoUseCase } from '../use-cases/LimparHistoricoLocalizacaoUseCase';
+import { GerenciarNotificacoesUseCase } from '../use-cases/GerenciarNotificacoesUseCase';
 
 import { SessionStorageSecureStore } from '../../infrastructure/storage/SessionStorageSecureStore';
 
@@ -56,6 +57,7 @@ const aiGateway = new MockAIGateway();
 const cameraGateway = new ExpoCameraGateway(persistirFotoLocal);
 const locationGateway = new ExpoLocationGateway();
 const notificationGateway = new ExpoNotificationGateway();
+const gerenciarNotificacoesUseCase = new GerenciarNotificacoesUseCase(notificationGateway);
 
 // 2. Instanciar Use Cases injetando as dependências
 export const DIContainer = {
@@ -63,11 +65,13 @@ export const DIContainer = {
   cadastrarUsuario: new CadastrarUsuarioUseCase(authGateway, usuarioRepository, sessionStorage, syncQueueRepository),
   atualizarPerfil: new AtualizarPerfilUseCase(usuarioRepository, syncQueueRepository),
   logout: async () => {
+    await gerenciarNotificacoesUseCase.cancelarTodasNotificacoes().catch(() => {});
     await sessionStorage.removerSessionToken();
     await authGateway.logout();
   },
   resetarDadosLocais: async () => {
     const AsyncStorage = require('@react-native-async-storage/async-storage').default || require('@react-native-async-storage/async-storage');
+    await gerenciarNotificacoesUseCase.cancelarTodasNotificacoes().catch(() => {});
     await sessaoEstudoRepository.limparTudo();
     await AsyncStorage.clear();
     await sessionStorage.removerSessionToken();
@@ -94,9 +98,10 @@ export const DIContainer = {
     authGateway.onAuthStateChange(callback),
   resetarFalhasSincronizacao: () => syncQueueRepository.resetarFalhas(),
   inscreverMudancasTabela: (tabelas: TabelaLocal[], callback: () => void) => subscribeTableChanges(tabelas, callback),
+  gerenciarNotificacoes: gerenciarNotificacoesUseCase,
   agendarLembreteStreak: (streakAtual: number) =>
-    notificationGateway.agendarLembreteDiarioStreak({ streakAtual }),
-  cancelarLembreteStreak: () => notificationGateway.cancelarLembreteDiarioStreak(),
+    gerenciarNotificacoesUseCase.sincronizarLembreteStreak(streakAtual).then((r) => r.agendado),
+  cancelarLembreteStreak: () => gerenciarNotificacoesUseCase.cancelarLembreteStreak(),
 
   // Gateways expostos para consumo direto pela camada de apresentação (ex.: captura de GPS na sessão e eventos de Auth)
   gateways: {

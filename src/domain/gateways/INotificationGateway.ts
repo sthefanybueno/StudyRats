@@ -10,6 +10,7 @@ export interface SessaoAtivaNotificacaoParams {
 export interface ConclusaoTimerNotificacaoParams {
   disciplina: string;
   segundosRestantes: number;
+  terminaEm?: Date;
 }
 
 export interface LembreteStreakNotificacaoParams {
@@ -18,12 +19,19 @@ export interface LembreteStreakNotificacaoParams {
   minuto?: number;
 }
 
+export interface DiagnosticoPermissaoNotificacao {
+  concedida: boolean;
+  canAskAgain: boolean;
+}
+
 export interface INotificationGateway {
   solicitarPermissao(): Promise<boolean>;
+  diagnosticarPermissao?(): Promise<DiagnosticoPermissaoNotificacao>;
   exibirSessaoAtiva(params: SessaoAtivaNotificacaoParams): Promise<void>;
   encerrarSessaoAtiva(): Promise<void>;
   agendarConclusaoTimer(params: ConclusaoTimerNotificacaoParams): Promise<void>;
   cancelarConclusaoTimer(): Promise<void>;
-  agendarLembreteDiarioStreak(params: LembreteStreakNotificacaoParams): Promise<void>;
+  agendarLembreteDiarioStreak(params: LembreteStreakNotificacaoParams): Promise<boolean>;
   cancelarLembreteDiarioStreak(): Promise<void>;
+  escutarCliqueNotificacao?(callback: (tipo: string | undefined) => void): () => void;
 }

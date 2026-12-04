@@ -114,6 +114,49 @@ export function SessaoFocoProvider({ children, container = DIContainer }: Sessao
     };
   }, [emExecucao, sincronizarTempoDecorrido]);
 
+  const notificarSessaoAtiva = (params: {
+    disciplina: string;
+    topico: string | null;
+    duracaoAlvoMinutos: number;
+    segundosRestantes: number;
+  }) => {
+    const terminaEm = new Date(Date.now() + params.segundosRestantes * 1000);
+    if (container.gerenciarNotificacoes) {
+      void container.gerenciarNotificacoes.notificarSessaoEmAndamento({
+        disciplina: params.disciplina,
+        topico: params.topico,
+        duracaoAlvoMinutos: params.duracaoAlvoMinutos,
+        terminaEm,
+        segundosRestantes: params.segundosRestantes,
+      });
+      return;
+    }
+
+    const notifications = container.gateways?.notifications;
+    void notifications?.exibirSessaoAtiva({
+      disciplina: params.disciplina,
+      topico: params.topico,
+      duracaoAlvoMinutos: params.duracaoAlvoMinutos,
+      terminaEm,
+    });
+    void notifications?.agendarConclusaoTimer({
+      disciplina: params.disciplina,
+      segundosRestantes: params.segundosRestantes,
+      terminaEm,
+    });
+  };
+
+  const encerrarNotificacoesSessao = () => {
+    if (container.gerenciarNotificacoes) {
+      void container.gerenciarNotificacoes.encerrarNotificacoesSessao();
+      return;
+    }
+
+    const notifications = container.gateways?.notifications;
+    void notifications?.encerrarSessaoAtiva();
+    void notifications?.cancelarConclusaoTimer();
+  };
+
   const iniciarSessao = (dados: {
     disciplina: Disciplina;
     topico: Topico | null;
@@ -136,17 +179,11 @@ export function SessaoFocoProvider({ children, container = DIContainer }: Sessao
       dataInicio: new Date(),
     });
 
-    const notifications = container.gateways?.notifications;
     const duracaoSegundos = Math.max(1, dados.duracaoAlvoMinutos * 60);
-    const terminaEm = new Date(Date.now() + duracaoSegundos * 1000);
-    void notifications?.exibirSessaoAtiva({
+    notificarSessaoAtiva({
       disciplina: dados.disciplina.nome,
       topico: dados.topico?.nome ?? null,
       duracaoAlvoMinutos: dados.duracaoAlvoMinutos,
-      terminaEm,
-    });
-    void notifications?.agendarConclusaoTimer({
-      disciplina: dados.disciplina.nome,
       segundosRestantes: duracaoSegundos,
     });
   };
@@ -165,40 +202,24 @@ export function SessaoFocoProvider({ children, container = DIContainer }: Sessao
       retomadoEmMsRef.current = null;
       return { ...prev, segundosDecorridos: atual, emExecucao: false };
     });
-    const notifications = container.gateways?.notifications;
-    void notifications?.encerrarSessaoAtiva();
-    void notifications?.cancelarConclusaoTimer();
+    encerrarNotificacoesSessao();
   };
 
   const retomarSessao = () => {
-    if (concluindoRef.current) return;
-    let sessaoParaNotificar: SessaoAtiva | null = null;
-    let segundosRestantesNotif = 0;
+    if (concluindoRef.current || !sessaoAtiva || sessaoAtiva.emExecucao) return;
+    const segundosTotais = sessaoAtiva.duracaoAlvoMinutos * 60;
+    if (acumuladoSegundosRef.current >= segundosTotais) return;
 
-    setSessaoAtiva(prev => {
-      if (!prev || prev.emExecucao) return prev;
-      const segundosTotais = prev.duracaoAlvoMinutos * 60;
-      if (acumuladoSegundosRef.current >= segundosTotais) return prev;
-      retomadoEmMsRef.current = Date.now();
-      sessaoParaNotificar = prev;
-      segundosRestantesNotif = Math.max(1, segundosTotais - acumuladoSegundosRef.current);
-      return { ...prev, emExecucao: true };
+    const segundosRestantesNotif = Math.max(1, segundosTotais - acumuladoSegundosRef.current);
+    retomadoEmMsRef.current = Date.now();
+    setSessaoAtiva(prev => (prev && !prev.emExecucao ? { ...prev, emExecucao: true } : prev));
+
+    notificarSessaoAtiva({
+      disciplina: sessaoAtiva.disciplina.nome,
+      topico: sessaoAtiva.topico?.nome ?? null,
+      duracaoAlvoMinutos: sessaoAtiva.duracaoAlvoMinutos,
+      segundosRestantes: segundosRestantesNotif,
     });
-
-    if (sessaoParaNotificar) {
-      const s = sessaoParaNotificar as SessaoAtiva;
-      const notifications = container.gateways?.notifications;
-      void notifications?.exibirSessaoAtiva({
-        disciplina: s.disciplina.nome,
-        topico: s.topico?.nome ?? null,
-        duracaoAlvoMinutos: s.duracaoAlvoMinutos,
-        terminaEm: new Date(Date.now() + segundosRestantesNotif * 1000),
-      });
-      void notifications?.agendarConclusaoTimer({
-        disciplina: s.disciplina.nome,
-        segundosRestantes: segundosRestantesNotif,
-      });
-    }
   };
 
   const atualizarFoto = (fotoUri: string | null) => {
@@ -249,9 +270,7 @@ export function SessaoFocoProvider({ children, container = DIContainer }: Sessao
         acumuladoSegundosRef.current = 0;
         retomadoEmMsRef.current = null;
         setSessaoAtiva(null);
-        const notifications = container.gateways?.notifications;
-        void notifications?.encerrarSessaoAtiva();
-        void notifications?.cancelarConclusaoTimer();
+        encerrarNotificacoesSessao();
         return { isSuccess: true, xpGanho, avisoGps: res.avisoGps };
       } else {
         return { isSuccess: false, error: res.error };
@@ -267,9 +286,7 @@ export function SessaoFocoProvider({ children, container = DIContainer }: Sessao
     acumuladoSegundosRef.current = 0;
     retomadoEmMsRef.current = null;
     setSessaoAtiva(null);
-    const notifications = container.gateways?.notifications;
-    void notifications?.encerrarSessaoAtiva();
-    void notifications?.cancelarConclusaoTimer();
+    encerrarNotificacoesSessao();
   };
 
   return (

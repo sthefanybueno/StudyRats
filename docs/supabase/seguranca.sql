@@ -115,6 +115,19 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
 
+revoke all on function public.handle_new_user() from public, anon, authenticated;
+
+insert into public.perfis (id, email, nome_exibicao, xp_total, xp_semanal, streak_atual)
+select
+  u.id,
+  u.email,
+  coalesce(u.raw_user_meta_data->>'nome_exibicao', split_part(u.email, '@', 1), 'Estudante'),
+  0, 0, 0
+from auth.users u
+left join public.perfis p on p.id = u.id
+where p.id is null
+on conflict (id) do nothing;
+
 -- 1) Permissões de Tabela (GRANT) e Row Level Security (RLS)
 -- O Postgres exige GRANT na tabela para o papel 'authenticated' antes de avaliar as policies RLS.
 grant usage on schema public to anon, authenticated;
@@ -304,6 +317,7 @@ create index if not exists idx_sessoes_estudo_geom
 create or replace function public.tg_sessoes_estudo_sync_geom()
 returns trigger
 language plpgsql
+set search_path = public, extensions
 as $$
 begin
   if new.latitude is not null and new.longitude is not null then
@@ -320,6 +334,8 @@ create trigger trg_sessoes_estudo_sync_geom
 before insert or update of latitude, longitude on public.sessoes_estudo
 for each row execute function public.tg_sessoes_estudo_sync_geom();
 
+revoke all on function public.tg_sessoes_estudo_sync_geom() from public, anon, authenticated;
+
 -- Backfill de sessões já existentes com latitude/longitude preenchidas
 update public.sessoes_estudo
 set geom = ST_SetSRID(ST_MakePoint(longitude, latitude), 4326)::geography
@@ -335,6 +351,7 @@ returns setof public.sessoes_estudo
 language sql
 stable
 security invoker
+set search_path = public, extensions
 as $$
   select *
   from public.sessoes_estudo
@@ -352,6 +369,7 @@ create or replace function public.limpar_minhas_coordenadas()
 returns integer
 language plpgsql
 security invoker
+set search_path = public, extensions
 as $$
 declare
   v_afetadas integer;
@@ -376,6 +394,7 @@ create or replace function public.expurgar_coordenadas_antigas(p_dias integer de
 returns integer
 language plpgsql
 security invoker
+set search_path = public, extensions
 as $$
 declare
   v_expurgadas integer;

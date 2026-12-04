@@ -255,5 +255,49 @@ describe('SessaoFocoProvider & formatarTempoRegressivo', () => {
         nowSpy.mockRestore();
       }
     });
+
+    it('deve notificar o GerenciarNotificacoesUseCase ao iniciar, pausar, retomar e cancelar a sessão', async () => {
+      mockContainer.gerenciarNotificacoes = {
+        notificarSessaoEmAndamento: jest.fn().mockResolvedValue(undefined),
+        encerrarNotificacoesSessao: jest.fn().mockResolvedValue(undefined),
+      };
+
+      const { result } = await renderHook(() => useSessaoFoco(), { wrapper });
+      const disc = Disciplina.create({ usuarioId: 'usr-1', nome: 'Engenharia de Software', cor: '#FFF' });
+
+      await act(async () => {
+        result.current.iniciarSessao({
+          disciplina: disc,
+          topico: null,
+          duracaoAlvoMinutos: 25,
+          anexarGps: false,
+          fotoUri: null,
+        });
+      });
+
+      expect(mockContainer.gerenciarNotificacoes.notificarSessaoEmAndamento).toHaveBeenCalledWith(
+        expect.objectContaining({
+          disciplina: 'Engenharia de Software',
+          duracaoAlvoMinutos: 25,
+          segundosRestantes: 1500,
+          terminaEm: expect.any(Date),
+        })
+      );
+
+      await act(async () => {
+        result.current.pausarSessao();
+      });
+      expect(mockContainer.gerenciarNotificacoes.encerrarNotificacoesSessao).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        result.current.retomarSessao();
+      });
+      expect(mockContainer.gerenciarNotificacoes.notificarSessaoEmAndamento).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        result.current.cancelarSessao();
+      });
+      expect(mockContainer.gerenciarNotificacoes.encerrarNotificacoesSessao).toHaveBeenCalledTimes(2);
+    });
   });
 });

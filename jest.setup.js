@@ -102,7 +102,7 @@ jest.mock(
     AndroidImportance: { LOW: 2, DEFAULT: 3, HIGH: 4 },
     AndroidNotificationPriority: { LOW: 'low', DEFAULT: 'default', HIGH: 'high' },
     AndroidNotificationVisibility: { PUBLIC: 1 },
-    SchedulableTriggerInputTypes: { TIME_INTERVAL: 'timeInterval', DAILY: 'daily' },
+    SchedulableTriggerInputTypes: { TIME_INTERVAL: 'timeInterval', DAILY: 'daily', DATE: 'date' },
     setNotificationHandler: jest.fn(),
     setNotificationChannelAsync: jest.fn(async () => {}),
     getPermissionsAsync: jest.fn(async () => ({ granted: true, status: 'granted', canAskAgain: true })),
@@ -110,6 +110,8 @@ jest.mock(
     scheduleNotificationAsync: jest.fn(async () => 'mock-notif-id'),
     dismissNotificationAsync: jest.fn(async () => {}),
     cancelScheduledNotificationAsync: jest.fn(async () => {}),
+    getLastNotificationResponseAsync: jest.fn(async () => null),
+    addNotificationResponseReceivedListener: jest.fn(() => ({ remove: jest.fn() })),
   }),
   { virtual: true }
 );

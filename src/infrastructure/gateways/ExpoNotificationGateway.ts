@@ -3,6 +3,7 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 import type {
   ConclusaoTimerNotificacaoParams,
+  DiagnosticoPermissaoNotificacao,
   INotificationGateway,
   LembreteStreakNotificacaoParams,
   SessaoAtivaNotificacaoParams,
@@ -37,6 +38,7 @@ function formatarHora(data: Date): string {
 
 export class ExpoNotificationGateway implements INotificationGateway {
   private canaisConfigurados = false;
+  private permissaoEmAndamento: Promise<boolean> | null = null;
 
   private async garantirCanaisAndroid(): Promise<void> {
     if (Platform.OS !== 'android' || this.canaisConfigurados) return;
@@ -63,22 +65,45 @@ export class ExpoNotificationGateway implements INotificationGateway {
     }
   }
 
+  async diagnosticarPermissao(): Promise<DiagnosticoPermissaoNotificacao> {
+    if (Platform.OS === 'web') return { concedida: false, canAskAgain: false };
+    try {
+      const atual = await Notifications.getPermissionsAsync();
+      return {
+        concedida: Boolean(atual.granted || atual.status === 'granted'),
+        canAskAgain: atual.canAskAgain !== false,
+      };
+    } catch {
+      return { concedida: false, canAskAgain: true };
+    }
+  }
+
   async solicitarPermissao(): Promise<boolean> {
     if (Platform.OS === 'web') return false;
-    try {
-      await this.garantirCanaisAndroid();
-      const atual = await Notifications.getPermissionsAsync();
-      if (atual.granted || atual.status === 'granted') {
-        return true;
-      }
-      if (atual.canAskAgain === false) {
-        return false;
-      }
-      const solicitacao = await Notifications.requestPermissionsAsync();
-      return Boolean(solicitacao.granted || solicitacao.status === 'granted');
-    } catch {
-      return false;
+    if (this.permissaoEmAndamento) {
+      return this.permissaoEmAndamento;
     }
+
+    this.permissaoEmAndamento = (async () => {
+      try {
+        await this.garantirCanaisAndroid();
+        const atual = await Notifications.getPermissionsAsync();
+        if (atual.granted || atual.status === 'granted') {
+          return true;
+        }
+        if (atual.canAskAgain === false) {
+          return false;
+        }
+        const solicitacao = await Notifications.requestPermissionsAsync();
+        return Boolean(solicitacao.granted || solicitacao.status === 'granted');
+      } catch {
+        return false;
+      } finally {
+        this.permissaoEmAndamento = null;
+      }
+    })();
+
+    return this.permissaoEmAndamento;
   }
 
   async exibirSessaoAtiva(params: SessaoAtivaNotificacaoParams): Promise<void> {
@@ -137,6 +162,20 @@ export class ExpoNotificationGateway implements INotificationGateway {
       if (!permitido) return;
 
       const segundos = Math.max(1, Math.round(params.segundosRestantes));
+      const usaDateTrigger = Boolean(params.terminaEm) && Platform.OS === 'android' && Notifications.SchedulableTriggerInputTypes?.DATE;
+
+      const trigger: any = usaDateTrigger
+        ? {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: params.terminaEm,
+            channelId: CANAL_LEMBRETES,
+            delivery: 'alarmClock',
+          }
+        : {
+            type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+            seconds: segundos,
+            ...(Platform.OS === 'android' ? { channelId: CANAL_LEMBRETES } : {}),
+          };
 
       await Notifications.scheduleNotificationAsync({
         identifier: NOTIF_ID_TIMER_FIM,
@@ -147,11 +186,7 @@ export class ExpoNotificationGateway implements INotificationGateway {
           priority: Notifications.AndroidNotificationPriority.HIGH,
           data: { tipo: 'timer_fim' },
         },
-        trigger: {
-          type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-          seconds: segundos,
-          ...(Platform.OS === 'android' ? { channelId: CANAL_LEMBRETES } : {}),
-        },
+        trigger,
       });
     } catch {
       // Melhor-esforço
@@ -167,12 +202,12 @@ export class ExpoNotificationGateway implements INotificationGateway {
     }
   }
 
-  async agendarLembreteDiarioStreak(params: LembreteStreakNotificacaoParams): Promise<void> {
-    if (Platform.OS === 'web') return;
+  async agendarLembreteDiarioStreak(params: LembreteStreakNotificacaoParams): Promise<boolean> {
+    if (Platform.OS === 'web') return false;
     try {
       await this.cancelarLembreteDiarioStreak();
       const permitido = await this.solicitarPermissao();
-      if (!permitido) return;
+      if (!permitido) return false;
 
       const hora = params.hora ?? 20;
       const minuto = params.minuto ?? 0;
@@ -194,11 +229,12 @@ export class ExpoNotificationGateway implements INotificationGateway {
           type: Notifications.SchedulableTriggerInputTypes.DAILY,
           hour: hora,
           minute: minuto,
-          ...(Platform.OS === 'android' ? { channelId: CANAL_LEMBRETES } : {}),
+          ...(Platform.OS === 'android' ? { channelId: CANAL_LEMBRETES, delivery: 'bestEffort' as const } : {}),
         },
       });
+      return true;
     } catch {
-      // Melhor-esforço
+      return false;
     }
   }
 
@@ -209,5 +245,34 @@ export class ExpoNotificationGateway implements INotificationGateway {
     } catch {
       // Ignora
     }
+  }
+
+  escutarCliqueNotificacao(callback: (tipo: string | undefined) => void): () => void {
+    if (Platform.OS === 'web') return () => {};
+
+    let ativo = true;
+
+    if (typeof Notifications.getLastNotificationResponseAsync === 'function') {
+      void Notifications.getLastNotificationResponseAsync()
+        .then((resposta) => {
+          if (!ativo || !resposta) return;
+          const tipo = resposta?.notification?.request?.content?.data?.tipo;
+          callback(typeof tipo === 'string' ? tipo : undefined);
+        })
+        .catch(() => {});
+    }
+
+    const sub =
+      typeof Notifications.addNotificationResponseReceivedListener === 'function'
+        ? Notifications.addNotificationResponseReceivedListener((resposta) => {
+            const tipo = resposta?.notification?.request?.content?.data?.tipo;
+            callback(typeof tipo === 'string' ? tipo : undefined);
+          })
+        : null;
+
+    return () => {
+      ativo = false;
+      sub?.remove?.();
+    };
   }
 }

@@ -7,10 +7,12 @@ import {
   PlusJakartaSans_800ExtraBold,
   useFonts,
 } from '@expo-google-fonts/plus-jakarta-sans';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DarkTheme, Stack, ThemeProvider as NavigationThemeProvider, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
+import { DIContainer } from '@/application/di/container';
 import { useNetworkSync } from '@/hooks/useNetworkSync';
 import { AuthProvider, useAuth } from '@/providers/AuthProvider';
 import { SessaoFocoProvider, useSessaoFoco } from '@/providers/SessaoFocoProvider';
@@ -27,12 +29,19 @@ function RootNavigator() {
   const segments = useSegments();
   const router = useRouter();
 
-  // Assim que o usuário autenticar ou restaurar a sessão, sincroniza imediatamente a fila Outbox com o Supabase
+  // Assim que o usuário autenticar ou restaurar a sessão, sincroniza imediatamente a fila Outbox e o lembrete diário
   useEffect(() => {
-    if (usuario?.id) {
-      void sincronizarManualmente();
-    }
-  }, [usuario?.id, sincronizarManualmente]);
+    if (!usuario?.id) return;
+    void sincronizarManualmente();
+    AsyncStorage.getItem('studyrats.pref.lembreteStreak')
+      .then((lembrete) => {
+        if (lembrete !== 'false') {
+          return DIContainer.gerenciarNotificacoes.sincronizarLembreteStreak(usuario.streakAtual ?? 0);
+        }
+        return undefined;
+      })
+      .catch(() => {});
+  }, [usuario?.id, usuario?.streakAtual, sincronizarManualmente]);
 
   const [fontsLoaded] = useFonts({
     PlusJakartaSans_400Regular,
@@ -49,6 +58,18 @@ function RootNavigator() {
       SplashScreen.hideAsync();
     }
   }, [pronto]);
+
+  // Navega para a tela correta quando o usuário toca em uma notificação (foreground, background ou cold start)
+  useEffect(() => {
+    if (!pronto || !usuario || precisaOnboarding) return;
+    return DIContainer.gerenciarNotificacoes.escutarCliqueNotificacao((tipo) => {
+      if (tipo === 'sessao_ativa' || tipo === 'timer_fim') {
+        router.push('/sessao/nova');
+      } else if (tipo === 'lembrete_streak') {
+        router.replace('/(app)');
+      }
+    });
+  }, [pronto, usuario, precisaOnboarding, router]);
 
   // Garante redirecionamento imediato para /(auth)/login ao deslogar (sem fallback para +not-found em '/')
   useEffect(() => {
